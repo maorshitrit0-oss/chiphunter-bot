@@ -968,6 +968,11 @@ def run_actions(actions: list, image_paths=None):
             elif t == "same_job" and act.get("id"):
                 same_job_reply(act["id"], act.get("url") or "")
                 job_card = True
+            elif t == "cv_request" and act.get("text"):     # saved for the developer — the bot can't edit the CV itself
+                f = ROOT / "data" / "cv_requests.json"
+                reqs = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+                reqs.append({"date": date.today().isoformat(), "text": act["text"][:500]})
+                f.write_text(json.dumps(reqs[-50:], ensure_ascii=False, indent=1), encoding="utf-8")
             elif t == "insights":
                 from .learn import insights
                 insights(force=True, send=True, min_cases=1)
