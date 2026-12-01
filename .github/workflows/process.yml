@@ -78,7 +78,7 @@ jobs:
           case "$MODE" in
             jobs)  printf '%s' "$PAYLOAD" > /tmp/jobs.json && python -m chiphunter.pipeline jobs /tmp/jobs.json ;;
             text)  printf '%s' "$PAYLOAD" > /tmp/job.txt  && python -m chiphunter.pipeline text /tmp/job.txt ;;
-            url|image|status|library|interview|branding|referrer|chat|weekly|general_cv|act|wprobe|rebuild_cvs) python -m chiphunter.pipeline "$MODE" "$PAYLOAD" ;;
+            url|image|status|library|interview|branding|referrer|chat|weekly|general_cv|act|wprobe|rebuild_cvs|transcribe_file) python -m chiphunter.pipeline "$MODE" "$PAYLOAD" ;;
             transcript) python -m chiphunter.pipeline transcript $PAYLOAD ;;
             scan)  python -m chiphunter.pipeline scan "$PAYLOAD" ;;
             *)     python -m chiphunter.pipeline "$MODE" ;;

@@ -1564,6 +1564,19 @@ def main(argv=None):
         act_turn(argv[1])
     elif cmd == "rebuild_cvs":
         rebuild_cvs()
+    elif cmd == "transcribe_file":   # transcribe_file data/tmp/x.ogg -> prints the Hebrew text (for support)
+        import base64, requests
+        b = (ROOT / argv[1]).read_bytes()
+        for model in ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.7-flash"):
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                              params={"key": os.environ["GEMINI_API_KEY"]}, timeout=120,
+                              json={"contents": [{"role": "user", "parts": [
+                                  {"text": "Transcribe this Hebrew voice message verbatim. Output only the text."},
+                                  {"inline_data": {"mime_type": "audio/ogg", "data": base64.b64encode(b).decode()}}]}]})
+            if r.ok:
+                print("TRANSCRIPT:", "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]))
+                break
+            print(model, r.status_code)
     elif cmd == "health":            # one message: is every connection alive?
         from . import llm
         checks = {"טלגרם": telegram.enabled()}
