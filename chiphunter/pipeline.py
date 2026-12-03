@@ -460,7 +460,7 @@ def process(job: Job, src_cfg: dict | None = None, image: Path | None = None, ma
         return {"job": job.to_dict(), "duplicate": True, "same_as": dup.get("id")}
     loc = classify(an.get("location_text") or job.location or f"{job.title} {(job.description or '')[:800]}")
 
-    cv_display, cv_err, pdf_bytes = None, None, None
+    cv_display, cv_err, pdf_bytes, en_bytes = None, None, None, None
     if an["verdict"] != "skip" or manual:      # a job Maor sent himself always gets a CV (+ library), even a weak fit
         if not an.get("cv_lang"):
             an["cv_lang"] = rule.get("cv_lang", "en")
@@ -478,9 +478,17 @@ def process(job: Job, src_cfg: dict | None = None, image: Path | None = None, ma
                                "הקו\"ח עדיין נשלח בטלגרם. לתיקון: טוקן חדש ב-https://developers.google.com/oauthplayground "
                                "→ GitHub secrets → GDRIVE_REFRESH_TOKEN. פרטים ב-LINKS.md")
                 elif drive.enabled():   # only the version to send: "1_להגשה עכשיו/<Company - Role>/Maor Shitrit CV.pdf"
-                    drive.upload(final, drive.library_path(job.company, job.title), drive.CV_NAME)
+                    drive.upload(final, drive.library_path(job.company, job.title), HE_CV_NAME if lang == "he" else drive.CV_NAME)
                 cv_file_to_send = final
                 pdf_bytes = final.read_bytes()
+                if lang == "he":    # Hebrew posting -> an English CV for the same job too (Maor may need either)
+                    try:
+                        en = _english_twin(Path(td), an.get("domains", []), an.get("cv_selection"), tr)
+                        en_bytes = en.read_bytes()
+                        if drive.enabled() and drive.auth_ok():
+                            drive.upload(en, drive.library_path(job.company, job.title), drive.CV_NAME)
+                    except Exception as ex:
+                        print(f"[cv] english twin: {ex}", file=sys.stderr)
             except CVSafetyError as ex:
                 cv_err = f"⛔ בניית הקו\"ח נעצרה: {ex}"
             except Exception as ex:
@@ -495,9 +503,10 @@ def process(job: Job, src_cfg: dict | None = None, image: Path | None = None, ma
         if an["verdict"] != "skip" or manual:
             buttons.append([{"text": "✅ הגשתי", "callback_data": f"applied:{job.uid}"},
                             {"text": "⏭️ דלג", "callback_data": f"skip:{job.uid}"}])
+        cv_name = HE_CV_NAME if an.get("cv_lang") == "he" else drive.CV_NAME
         if pdf_bytes and len(text) <= 1000:      # one message: the CV with the explanation and the buttons
             with tempfile.TemporaryDirectory() as td:
-                f = Path(td) / "Maor Shitrit CV.pdf"
+                f = Path(td) / cv_name
                 f.write_bytes(pdf_bytes)
                 sent = telegram.send_document(f, caption=text, buttons=buttons or None, silent=an["verdict"] == "skip")
         else:
@@ -509,6 +518,15 @@ def process(job: Job, src_cfg: dict | None = None, image: Path | None = None, ma
                     telegram.send_document(f, silent=True)
     else:
         print(re.sub(r"<[^>]+>", "", text))
+    if en_bytes and telegram.enabled():
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / drive.CV_NAME
+            f.write_bytes(en_bytes)
+            try:
+                telegram.send_document(f, caption="🇬🇧 אותם קו\"ח באנגלית, לאותה משרה",
+                                       reply_to=((sent or {}).get("result") or {}).get("message_id"))
+            except Exception as ex:
+                print(f"[tg] english cv: {ex}", file=sys.stderr)
     record(job, an, cv_display)
     msg_id = ((sent or {}).get("result") or {}).get("message_id") if isinstance(sent, dict) else None
     if msg_id:          # remember the message, so a status reported in chat / by screenshot updates its buttons too
@@ -733,6 +751,47 @@ def _wait_for_job(since_ms: int, timeout_s: int = 240):
 GENERAL_PROFILE = {"en": "prof_general_general_cv", "he": "prof_rafael_electrical_engineering_student_general_hebrew"}
 
 
+HE_CV_NAME = "מאור שטרית - קורות חיים.pdf"
+
+
+def _english_twin(out_dir: Path, domains, selection, transcript: bool) -> Path:
+    """The English version of a Hebrew-tailored CV: closest English profile, same courses/skills choice."""
+    from .cv.build import build_cv, choose_profile
+    sel = dict(selection or {})
+    sel["profile"] = choose_profile("en", domains or [])["id"]
+    d = out_dir / "en"
+    res = build_cv(d, "en", domains or [], sel, transcript_pdf("en") if transcript else None)
+    return res["cv_with_transcript"] if transcript and res.get("cv_with_transcript") else res["cv"]
+
+
+def send_job_cv(app_id, lang: str = "en"):
+    """'תשלח לי את הקו"ח האלה באנגלית' — the CV of a tracked job in the other language, as a file (+ Drive)."""
+    from .cv.build import build_cv, choose_profile, CONTENT
+    a = next((x for x in load_apps()["applications"] if str(x.get("id")) == str(app_id)), None)
+    if not a:
+        return
+    lang = "he" if lang == "he" else "en"
+    tr = a.get("transcript") == "כן"
+    sel = dict(a.get("cv_selection") or {})
+    cur = {p["id"]: p["lang"] for p in CONTENT["profiles"]}.get(sel.get("profile") or a.get("cv_profile"))
+    if cur != lang:
+        sel["profile"] = choose_profile(lang, a.get("domains") or [])["id"]
+    with tempfile.TemporaryDirectory() as td:
+        res = build_cv(Path(td), lang, a.get("domains") or [], sel, transcript_pdf(lang) if tr else None)
+        f = res["cv_with_transcript"] if tr and res.get("cv_with_transcript") else res["cv"]
+        name = HE_CV_NAME if lang == "he" else drive.CV_NAME
+        named = Path(td) / name
+        named.write_bytes(f.read_bytes())
+        if drive.enabled():
+            try:
+                drive.upload(named, drive.library_path(a["company"], a["title"], bucket=drive.bucket_for(a.get("status"))), name)
+            except Exception as ex:
+                print(f"[drive] job cv: {ex}", file=sys.stderr)
+        if telegram.enabled():
+            telegram.send_document(named, caption=f"📄 קו\"ח ב{'עברית' if lang == 'he' else 'אנגלית'} — {e(a['company'])} · {e(a['title'])}",
+                                   reply_to=a.get("tg_msg"))
+
+
 def send_general_cv(lang: str = "en", transcript: bool = False):
     """A real PDF of the general CV (not text): sent in Telegram + saved in Drive at CV_Library/0_כללי/."""
     from .cv.build import build_cv
@@ -775,7 +834,11 @@ def rebuild_cvs():
                                transcript_pdf(lang) if tr else None)
                 f = res["cv_with_transcript"] if tr and res.get("cv_with_transcript") else res["cv"]
                 if drive.enabled():
-                    drive.upload(f, drive.library_path(a["company"], a["title"], bucket=bucket), drive.CV_NAME)
+                    drive.upload(f, drive.library_path(a["company"], a["title"], bucket=bucket),
+                                 HE_CV_NAME if lang == "he" else drive.CV_NAME)
+                    if lang == "he":   # Hebrew-tailored CV -> its English twin in the same folder
+                        drive.upload(_english_twin(Path(td), a.get("domains") or [], a.get("cv_selection"), tr),
+                                     drive.library_path(a["company"], a["title"], bucket=bucket), drive.CV_NAME)
                 if bucket == "todo" and telegram.enabled():
                     telegram.send_document(f, caption=f"📄 <b>קו\"ח מעודכן</b> — {e(a['company'])} · {e(a['title'])}\n"
                                                       f"📁 Drive: CV_Library/{drive.BUCKETS['todo']}/{e(drive.job_folder(a['company'], a['title']))}",
@@ -967,6 +1030,9 @@ def run_actions(actions: list, image_paths=None):
                 job_card = True
             elif t == "same_job" and act.get("id"):
                 same_job_reply(act["id"], act.get("url") or "")
+                job_card = True
+            elif t == "job_cv" and act.get("id"):
+                send_job_cv(act["id"], act.get("lang", "en"))
                 job_card = True
             elif t == "cv_request" and act.get("text"):     # saved for the developer — the bot can't edit the CV itself
                 f = ROOT / "data" / "cv_requests.json"
@@ -1567,6 +1633,8 @@ def main(argv=None):
         weekly_summary(force=len(argv) > 1 and argv[1] == "force")
     elif cmd == "act":               # actions decided by the Worker's fast chat
         act_turn(argv[1])
+    elif cmd == "job_cv":            # job_cv <id> <en|he>
+        send_job_cv(argv[1].split()[0], (argv[1].split() + ["en"])[1])
     elif cmd == "rebuild_cvs":
         rebuild_cvs()
     elif cmd == "transcribe_file":   # transcribe_file data/tmp/x.ogg -> prints the Hebrew text (for support)
