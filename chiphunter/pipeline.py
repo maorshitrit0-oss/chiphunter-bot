@@ -779,8 +779,8 @@ def send_job_cv(app_id, lang: str = "en"):
         return
     lang = "he" if lang == "he" else "en"
     tr = a.get("transcript") == "כן"
-    sel = dict(a.get("cv_selection") or {})
-    cur = {p["id"]: p["lang"] for p in CONTENT["profiles"]}.get(sel.get("profile") or a.get("cv_profile"))
+    sel = _fresh_selection(a)
+    cur = {p["id"]: p["lang"] for p in CONTENT["profiles"]}.get(sel.get("profile"))
     if cur != lang:
         sel["profile"] = choose_profile(lang, a.get("domains") or [])["id"]
     with tempfile.TemporaryDirectory() as td:
@@ -822,6 +822,17 @@ def send_general_cv(lang: str = "en", transcript: bool = False):
             print(cap, f)
 
 
+def _fresh_selection(a: dict) -> dict:
+    """A tracked job's CV selection, re-pointed to the current role-family profile when its old profile is gone/general."""
+    from .cv.build import CONTENT
+    sel = dict(a.get("cv_selection") or {})
+    ids = {p["id"] for p in CONTENT["profiles"]}
+    if sel.get("profile") not in ids or ("general" in str(sel.get("profile")) and a.get("domains")):
+        sel.pop("profile", None)
+    sel.pop("skills", None)            # the skill groups changed — order them by the job's domains
+    return sel
+
+
 def rebuild_cvs():
     """Rebuild every tracked CV with the current cv_content.json (e.g. after Maor changed what the CV should say),
     replace it in Drive, and send the ones waiting to be submitted again (as a reply to their job message)."""
@@ -837,14 +848,14 @@ def rebuild_cvs():
         bucket = drive.bucket_for(a.get("status"))
         try:
             with tempfile.TemporaryDirectory() as td:
-                res = build_cv(Path(td), lang, a.get("domains") or [], a.get("cv_selection") or {"profile": a["cv_profile"]},
+                res = build_cv(Path(td), lang, a.get("domains") or [], _fresh_selection(a),
                                transcript_pdf(lang) if tr else None)
                 f = res["cv_with_transcript"] if tr and res.get("cv_with_transcript") else res["cv"]
                 if drive.enabled():
                     drive.upload(f, drive.library_path(a["company"], a["title"], bucket=bucket),
                                  HE_CV_NAME if lang == "he" else drive.CV_NAME)
                     if lang == "he":   # Hebrew-tailored CV -> its English twin in the same folder
-                        drive.upload(_english_twin(Path(td), a.get("domains") or [], a.get("cv_selection"), tr),
+                        drive.upload(_english_twin(Path(td), a.get("domains") or [], _fresh_selection(a), tr),
                                      drive.library_path(a["company"], a["title"], bucket=bucket), drive.CV_NAME)
                 if bucket == "todo" and telegram.enabled():
                     telegram.send_document(f, caption=f"📄 <b>קו\"ח מעודכן</b> — {e(a['company'])} · {e(a['title'])}\n"
