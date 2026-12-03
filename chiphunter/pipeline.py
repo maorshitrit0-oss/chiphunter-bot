@@ -231,6 +231,13 @@ def human_message(job: Job, an: dict, loc_he: str, cv_display: str | None, known
         paras.append(f"<b>על מה המשרה:</b>\n{e(an['summary_he'])}")
     if an.get("pitch_he"):
         paras.append(f"💬 {e(an['pitch_he'])}")
+    fit = an.get("fit_he") or {}
+    fit_lines = [f"{icon} {e('; '.join(fit[k][:4]))}" for k, icon in (("meets", "✔️"), ("partial", "➖"), ("gaps", "✖️"))
+                 if fit.get(k)]
+    if fit_lines:
+        paras.append("<b>התאמה לדרישות:</b>\n" + "\n".join(fit_lines))
+    if an.get("cv_focus_he"):
+        paras.append(f"📝 בקו\"ח: {e(an['cv_focus_he'])}")
     if an.get("learned_note_he"):
         paras.append(f"🧠 {e(an['learned_note_he'])}")
     paras.append(loc_he)

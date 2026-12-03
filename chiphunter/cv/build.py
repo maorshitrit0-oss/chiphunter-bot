@@ -2,7 +2,7 @@
 
 - Text comes ONLY from profile/cv_content.json (by id). Nothing is generated.
 - Rendered HTML -> PDF with headless Chromium, font shrinks until it fits one A4 page.
-- Safety checks after rendering: exactly 1 page, no forbidden words (SystemVerilog, UVM, Linux, VHDL, C++).
+- Safety checks after rendering: exactly 1 page, no forbidden words (profile.forbidden_in_cv), no AI-style phrases.
 - Optional: append the transcript PDF unchanged (never edited).
 """
 from __future__ import annotations
@@ -60,6 +60,21 @@ def choose_profile(lang, domains, profile_id=None):
     return min(cands, key=lambda p: (_rank(p, domains), 0 if "general" in p["id"] else 1))
 
 
+HEADLINE_BY_DOMAIN = {"digital_design": "design", "fpga": "design",
+                      "validation": "validation", "test_lab": "validation"}
+
+
+def _headline(lang, domains, sel):
+    key = sel.get("headline") or next((HEADLINE_BY_DOMAIN[d] for d in (domains or []) if d in HEADLINE_BY_DOMAIN), None)
+    h = (CONTENT.get("headlines") or {}).get(key) or CONTENT["headline"]
+    return h[lang]
+
+
+# phrases that make a CV read like an unedited AI text — never in Maor's CVs
+AI_PHRASES = ["results-driven", "highly accomplished", "exceptional technical", "proven track record", "cutting-edge",
+              "revolutionary", "world-class", "dynamic and challenging", "unparalleled", "synerg", "passionate about leveraging"]
+
+
 def _esc(s):
     return html.escape(s or "")
 
@@ -85,13 +100,14 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
 
     L = []
     L.append(f'<div class="name">{_esc(name)}</div>')
-    L.append(f'<div class="headline">{_esc(CONTENT["headline"][lang])}</div>')
+    L.append(f'<div class="headline">{_esc(_headline(lang, domains, sel))}</div>')
     L.append(f'<div class="contact">{contact}</div>')
     L.append(f'<h2>{T("Profile", "פרופיל")}</h2><p>{_esc(prof["text"])}</p>')
     L.append(f'<h2>{T("Education", "השכלה")}</h2>')
     L.append(f'<div class="b">{_esc(ed["degree_" + lang])}</div>'
              f'<div><b>{_esc(ed["school_" + lang])}</b> <span class="muted">{_esc(ed["years_" + lang])}</span></div><ul>')
-    L.append(f'<li>{_esc(ed["gpa_" + lang])}</li>')
+    # GPA only when the posting asks for it; otherwise the strong grades show in the coursework line
+    L.append(f'<li>{_esc(ed["gpa_" + lang] if sel.get("show_gpa") else ed.get("gpa_line_" + lang, ed["gpa_" + lang]))}</li>')
     L.append(f'<li>{T("Relevant Coursework", "קורסים רלוונטיים")}: {_esc(", ".join(x[lang] for x in courses))}.</li>')
     if not CONTENT["registered"].get("hide"):
         L.append(f'<li>{_esc(CONTENT["registered"][lang])}</li>')
@@ -157,6 +173,10 @@ def _check(pdf: Path):
     sv_ok = PROFILE.get("project_week_done", 0) >= PROFILE.get("systemverilog_from_week", 99)
     forbidden = [w for w in PROFILE["forbidden_in_cv"] if not (w == "C++" and PROFILE.get("allow_cpp"))
                  and not (w == "SystemVerilog" and sv_ok)]
+    low = text.lower()
+    for ph in AI_PHRASES:
+        if ph in low:
+            raise CVSafetyError(f"generic AI-style phrase in CV: {ph}")
     for w in forbidden:
         if re.search(r"(?<![A-Za-z])" + re.escape(w) + r"(?![A-Za-z+])", text, re.I):
             raise CVSafetyError(f"forbidden word in CV: {w}")
