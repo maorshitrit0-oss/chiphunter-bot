@@ -489,7 +489,11 @@ async function onTelegram(env, update, ctx) {
   }
   if (chat !== String(env.TELEGRAM_CHAT_ID)) return;           // only Maor
   const reply = (text) => tg(env, "sendMessage", { chat_id: chat, text, reply_to_message_id: m.message_id });
-  const text = m.text || m.caption || "";
+  const own = m.text || m.caption || "";
+  // he answered a specific message (Telegram "reply"): give the chat that message too, so it knows what "this" is
+  const quoted = (m.reply_to_message?.text || m.reply_to_message?.caption || "").slice(0, 700);
+  const text = own;
+  const chatText = quoted && !/\[ref:/.test(quoted) ? `${own}\n\n[בתגובה להודעה: "${quoted}"]` : own;
 
   if (m.document && /zip/i.test((m.document.mime_type || "") + (m.document.file_name || ""))) {
     await dispatch(env, "library", m.document.file_id);
@@ -564,8 +568,8 @@ async function onTelegram(env, update, ctx) {
   const looksLikeJob = text.length > 400 || /דרישות|תיאור המשרה|requirements|responsibilities|qualifications|what you'll be doing/i.test(text);
   if (text && !looksLikeJob && !text.startsWith("/")) {
     await tg(env, "sendChatAction", { chat_id: chat, action: "typing" });
-    if (await fastChat(env, chat, text, m.message_id)) return;      // answers in seconds
-    await dispatch(env, "chat", await chatPayload(env, text));         // fallback: the full brain on GitHub
+    if (await fastChat(env, chat, chatText, m.message_id)) return;      // answers in seconds
+    await dispatch(env, "chat", await chatPayload(env, chatText));         // fallback: the full brain on GitHub
     return reply("⏳ חושב...");
   }
   if (looksLikeJob || text.length > 80) {

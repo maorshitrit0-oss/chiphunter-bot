@@ -1108,6 +1108,9 @@ def run_actions(actions: list, image_paths=None):
             elif t == "same_job" and act.get("id"):
                 same_job_reply(act["id"], act.get("url") or "")
                 job_card = True
+            elif t == "reapply" and act.get("id"):        # apply again to a job he already applied to: fresh CV
+                same_job_reply(act["id"])
+                job_card = True
             elif t == "job_cv" and act.get("id"):
                 send_job_cv(act["id"], act.get("lang", "en"))
                 job_card = True
