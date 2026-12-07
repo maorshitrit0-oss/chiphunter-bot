@@ -126,8 +126,10 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
     L.append(f'<li>{_esc(ed["gpa_" + lang] if sel.get("show_gpa") else ed.get("gpa_line_" + lang, ed["gpa_" + lang]))}</li>')
     L.append(f'<li>{T("Relevant Coursework", "קורסים רלוונטיים")}: {_esc(", ".join(x[lang] for x in courses))}.</li>')
     if sel.get("current_courses") and CONTENT.get("current_courses"):
-        cur = _pick(CONTENT["current_courses"], domains, None, limit=3)
-        L.append(f'<li>{_esc(CONTENT["current_label"][lang])}: {_esc(", ".join(x[lang] for x in cur))}.</li>')
+        # only courses that really fit this role (no "currently studying" line just to fill space)
+        cur = [x for x in _pick(CONTENT["current_courses"], domains, None) if set(x.get("tags", [])) & set(domains or [])][:3]
+        if cur:
+            L.append(f'<li>{_esc(CONTENT["current_label"][lang])}: {_esc(", ".join(x[lang] for x in cur))}.</li>')
     elif not CONTENT["registered"].get("hide"):
         L.append(f'<li>{_esc(CONTENT["registered"][lang])}</li>')
     lab = CONTENT["lab"]
