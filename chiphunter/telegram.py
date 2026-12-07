@@ -24,6 +24,22 @@ def enabled() -> bool:
     return bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
 
 
+OUTBOX = Path(__file__).resolve().parent.parent / "data" / "outbox.json"
+
+
+def _log_out(text: str):
+    """Remember what the bot said on its own (job cards, notices, reminders) so the chat knows what Maor is answering."""
+    try:
+        import re as _re
+        from datetime import datetime as _dt
+        box = json.loads(OUTBOX.read_text(encoding="utf-8")) if OUTBOX.exists() else []
+        box.append({"t": _dt.utcnow().isoformat(timespec="seconds") + "Z",
+                    "text": _re.sub(r"<[^>]+>", "", text or "")[:700]})
+        OUTBOX.write_text(json.dumps(box[-25:], ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def send(text: str, buttons: list[list[dict]] | None = None, chat_id=None, silent=False, force_reply: str | None = None,
          reply_to: int | None = None):
     data = {"chat_id": chat_id or os.environ["TELEGRAM_CHAT_ID"], "text": text[:4096], "parse_mode": "HTML",
@@ -35,6 +51,7 @@ def send(text: str, buttons: list[list[dict]] | None = None, chat_id=None, silen
         data["allow_sending_without_reply"] = True
     if force_reply is not None:   # opens the keyboard as a reply to this message (used to ask for a referrer's name)
         data["reply_markup"] = {"force_reply": True, "input_field_placeholder": force_reply}
+    _log_out(text)
     return _call("sendMessage", json=data)
 
 
@@ -50,7 +67,9 @@ def send_document(path: Path, caption: str = "", chat_id=None, buttons=None, sil
     import time
     for attempt in range(3):       # Telegram sometimes drops the upload connection -> try again, don't lose the job
         try:
-            return _send_document_once(requests, path, caption, chat_id, buttons, reply_to)
+            r = _send_document_once(requests, path, caption, chat_id, buttons, reply_to)
+            _log_out(f"[קובץ: {Path(path).name}] {caption}")
+            return r
         except Exception:
             if attempt == 2:
                 raise

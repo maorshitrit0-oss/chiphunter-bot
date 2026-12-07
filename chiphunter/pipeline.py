@@ -887,6 +887,12 @@ def same_job_reply(app_id, url: str = ""):
     if url and not a.get("url"):
         a["url"] = url
         save_apps(d)
+    import time as _t
+    LAST_JOB.write_text(json.dumps({"id": a.get("id"), "uid": a.get("uid"), "company": a.get("company"), "title": a.get("title"),
+                                    "verdict": a.get("verdict"), "when": date.today().isoformat(), "ts": int(_t.time() * 1000),
+                                    "status": a.get("status"), "applied_date": a.get("applied_date"),
+                                    "note": "Maor just sent this job again (same posting)"}, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
     st = STATUS_HE.get(a.get("status"), a.get("status"))
     msg = (f"🔁 זו אותה משרה ששלחתי לך כבר: <b>{e(a['company'])}</b> — {e(a['title'])}\n"
            f"מצב: <b>{e(st)}</b>" + ("" if a.get("status") in APPLIED_STATES else
@@ -1327,17 +1333,21 @@ def check_expiry():
 
 
 NUDGE = ROOT / "data" / "nudge.json"
-NUDGE_EVERY_HOURS = 4          # jobs Maor hasn't answered pop up again every few hours, until he answers
-NUDGE_FIRST_AFTER_HOURS = 3
-NUDGE_HOURS = (9, 22)          # Israel time — never at night
+NUDGE_EVERY_HOURS = 72         # at most ~twice a week (Maor: "don't nag me every day")
+NUDGE_FIRST_AFTER_HOURS = 24   # give him a day before the first reminder
+NUDGE_PER_JOB = 2              # each job is reminded at most twice; after that only the weekly summary mentions it
+NUDGE_HOURS = (10, 20)         # Israel time
 NUDGE_MAX = 15
 
 
 def unanswered() -> list[dict]:
-    """Jobs sent to Maor that he hasn't answered (no 'applied' / 'skip')."""
+    """Jobs sent to Maor that he hasn't answered (no 'applied' / 'skip') and weren't reminded enough already."""
     now = datetime.now()
+    counts = (json.loads(NUDGE.read_text()) if NUDGE.exists() else {}).get("jobs", {})
     out = []
     for a in load_apps()["applications"]:
+        if counts.get(a.get("uid") or "", 0) >= NUDGE_PER_JOB:
+            continue
         if a.get("status") not in ("cv_built", "held") or not a.get("uid"):
             continue
         sent = a.get("sent_at")
@@ -1380,10 +1390,13 @@ def nudge(force=False):
                      {"text": f"⏭️ {i}. דלג", "callback_data": f"skip:{a['uid']}:L"}])
     if len(jobs) > NUDGE_MAX:
         lines.append(f"…ועוד {len(jobs) - NUDGE_MAX} ישנות יותר.")
-    lines.append("\nאזכיר שוב בעוד כמה שעות עד שתענה. אפשר גם פשוט לכתוב לי \"הגשתי ל-X\".")
+    lines.append("\nבלי לחץ — אזכיר כל משרה לכל היותר פעמיים. אפשר גם פשוט לכתוב לי \"הגשתי ל-X\" או \"לא רלוונטי\".")
     r = telegram.send("\n".join(lines), rows)
+    counts = st.get("jobs", {})
+    for a in shown:
+        counts[a["uid"]] = counts.get(a["uid"], 0) + 1
     st = {"last": datetime.now().isoformat(timespec="minutes"),
-          "msg_id": ((r or {}).get("result") or {}).get("message_id"), "count": len(jobs)}
+          "msg_id": ((r or {}).get("result") or {}).get("message_id"), "count": len(jobs), "jobs": counts}
     NUDGE.write_text(json.dumps(st, indent=1))
 
 

@@ -232,7 +232,7 @@ async function chatContext(env) {
 async function gemini(env, body) {
   // fastest first; a busy model (503) or a slow answer (>15s) -> next one, so a reply never hangs
   const models = (env.GEMINI_MODELS ||
-    "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.7-flash,gemini-2.5-flash-lite,gemini-2.5-flash,gemini-3.8-flash").split(",");
+    "gemini-3.7-flash,gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite,gemini-2.5-flash").split(",");
   for (const model of models) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 15000);
@@ -266,9 +266,17 @@ async function fastChat(env, chat, text, replyTo) {
   let c;
   try { c = await chatContext(env); } catch (e) { console.log("ctx", e.message); return false; }
   const hist = (await env.SEEN.get("chat:hist", "json")) || [];
+  // what the bot itself sent lately (job cards, "same job" notices, reminders) — fetched fresh, he is usually answering it
+  let outbox = [];
+  try { outbox = JSON.parse(await ghFile(env, "data/outbox.json")); } catch (e) { /* none yet */ }
+  const lastJob = await ghFile(env, "data/last_job.json").catch(() => c.last);
+  const transcript = [...hist.map((h) => ({ t: h.t || "", from: h.from, text: h.text })),
+    ...outbox.map((o) => ({ t: o.t, from: "bot (sent on its own)", text: o.text }))]
+    .sort((a, b) => String(a.t).localeCompare(String(b.t))).slice(-20);
   const pendingTs = await env.SEEN.get("pending_job");
   const pending = pendingTs && Date.now() - Number(pendingTs) < 6 * 60 * 1000 ? pendingTs : "";
-  const files = `message.txt:\n${text}\n\nhistory.json:\n${JSON.stringify(hist.slice(-16))}\n\nlast_job.json:\n${c.last}\n\n` +
+  const files = `message.txt:\n${text}\n\nnow: ${new Date().toISOString()}\n\n` +
+    `history.json (the conversation in time order, INCLUDING what the bot sent on its own — he is usually answering the last bot message):\n${JSON.stringify(transcript)}\n\nlast_job.json:\n${lastJob}\n\n` +
     `applications.json (last ~75 days):\n${JSON.stringify(c.slim)}\n\ntaste.json:\n${c.taste}\n\nprofile.json:\n${c.prof}\n\n` +
     (pending ? "NOTE: a job he just sent is still being analyzed; if he says he applied, record it for that job (use last_job / the newest one).\n" : "") +
     "Answer with the JSON object only (reply.json content).";
@@ -288,7 +296,8 @@ async function fastChat(env, chat, text, replyTo) {
     if (!r.ok) await tg(env, "sendMessage", { chat_id: chat, text: reply.replace(/<[^>]+>/g, "").slice(0, 4000) });
   }
   if (heavy) await dispatch(env, "act", JSON.stringify({ actions, message: text.slice(0, 4000), reply, pending }));
-  hist.push({ from: "maor", text: text.slice(0, 1500) }, { from: "bot", text: reply.slice(0, 1500) });
+  const nowIso = new Date().toISOString();
+  hist.push({ t: nowIso, from: "maor", text: text.slice(0, 1500) }, { t: nowIso, from: "bot", text: reply.slice(0, 1500) });
   await env.SEEN.put("chat:hist", JSON.stringify(hist.slice(-30)), { expirationTtl: 30 * 86400 });
   if (heavy) ctxCache.at = 0;
   return true;
