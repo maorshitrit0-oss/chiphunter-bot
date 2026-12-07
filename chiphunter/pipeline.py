@@ -468,11 +468,11 @@ def process(job: Job, src_cfg: dict | None = None, image: Path | None = None, ma
         job.title = an["title"]
     if len(job.title or "") > 90 and an.get("title") and len(an["title"]) <= 90:
         job.title = an["title"]
-    dup = find_recent_same(job)
+    dup = find_recent_same(job, days=120 if manual else 30)
     if dup:       # same job already sent (other site / link vs text / screenshot) -> no second card
         log_event("duplicate_job", job, same_as=dup.get("id"))
-        if manual:
-            same_job_reply(dup["id"], job.url)
+        if manual:            # he sent it himself -> he wants to (re)apply: fresh CV in the current version
+            same_job_reply(dup["id"], job.url, an)
         return {"job": job.to_dict(), "duplicate": True, "same_as": dup.get("id")}
     loc = classify(an.get("location_text") or job.location or f"{job.title} {(job.description or '')[:800]}")
 
@@ -887,30 +887,74 @@ def rebuild_cvs():
     telegram.send(msg) if telegram.enabled() else print(msg)
 
 
-def same_job_reply(app_id, url: str = ""):
-    """Maor sent a job (link / text / screenshot) that he already got — point to it instead of a second card."""
+def same_job_reply(app_id, url: str = "", an: dict | None = None):
+    """Maor sent a job he already got / applied to. Tell him (with the date), and build a FRESH CV in the current
+    version — he usually sends it because he wants to apply (again). Replaces the old CV in Drive."""
+    from .cv.build import build_cv, CONTENT
     d = load_apps()
     a = next((x for x in d["applications"] if str(x.get("id")) == str(app_id)), None)
     if not a:
         return
     if url and not a.get("url"):
         a["url"] = url
-        save_apps(d)
     import time as _t
+    applied = a.get("status") in APPLIED_STATES
+    if applied and a.get("applied_date"):
+        when = date.fromisoformat(a["applied_date"]).strftime("%d/%m")
+        head = f"🔁 כבר הגשת למשרה הזו ב-{when}: <b>{e(a['company'])}</b> — {e(a['title'])}"
+    else:
+        head = f"🔁 זו משרה ששלחתי לך כבר ({e(STATUS_HE.get(a.get('status'), a.get('status')))}): <b>{e(a['company'])}</b> — {e(a['title'])}"
+    # fresh CV: the new analysis if there is one, else the job's own data — always the current CV version
+    lang_of = {p["id"]: p["lang"] for p in CONTENT["profiles"]}
+    if an and an.get("cv_selection"):
+        lang, domains, sel = an.get("cv_lang") or "en", an.get("domains") or a.get("domains") or [], dict(an["cv_selection"])
+        a["domains"], a["cv_selection"] = domains, sel
+    else:
+        sel = _fresh_selection(a)
+        lang, domains = lang_of.get(a.get("cv_profile"), "he" if a.get("cv_file", "").find("קורות חיים") >= 0 else "en"), a.get("domains") or []
+    tr = a.get("transcript") == "כן"
+    bucket = drive.bucket_for(a.get("status"))
+    sent = None
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            res = build_cv(Path(td), lang, domains, sel, transcript_pdf(lang) if tr else None)
+            f = res["cv_with_transcript"] if tr and res.get("cv_with_transcript") else res["cv"]
+            name = HE_CV_NAME if lang == "he" else drive.CV_NAME
+            named = Path(td) / name
+            named.write_bytes(f.read_bytes())
+            if drive.enabled():
+                drive.upload(named, drive.library_path(a["company"], a["title"], bucket=bucket), name)
+            a.update({"prev_cv_variant": a.get("cv_variant"), "cv_variant": _cv_variant(),
+                      "cv_file": drive.display_path(a["company"], a["title"], bucket=bucket)})
+            cap = head + ("\n📄 הנה קו\"ח <b>מעודכנים</b> (הגרסה הנוכחית) להגשה חוזרת — הישנים הוחלפו ב-Drive." if applied
+                          else "\n📄 הנה קו\"ח מעודכנים (הגרסה הנוכחית); הוחלפו גם ב-Drive.")
+            buttons = [[{"text": "✅ הגשתי שוב" if applied else "✅ הגשתי", "callback_data": f"applied:{a['uid']}"},
+                        {"text": "⏭️ דלג", "callback_data": f"skip:{a['uid']}"}]]
+            if telegram.enabled():
+                sent = telegram.send_document(named, caption=cap, buttons=buttons)
+                if lang == "he":
+                    en = _english_twin(Path(td), domains, sel, tr)
+                    en_named = Path(td) / "en_named"
+                    en_named.mkdir()
+                    (en_named / drive.CV_NAME).write_bytes(en.read_bytes())
+                    if drive.enabled():
+                        drive.upload(en_named / drive.CV_NAME, drive.library_path(a["company"], a["title"], bucket=bucket), drive.CV_NAME)
+                    telegram.send_document(en_named / drive.CV_NAME, caption="🇬🇧 אותם קו\"ח באנגלית",
+                                           reply_to=((sent or {}).get("result") or {}).get("message_id"))
+            else:
+                print(cap)
+    except Exception as ex:
+        print(f"[same_job] cv: {ex}", file=sys.stderr)
+        telegram.send(head, reply_to=a.get("tg_msg")) if telegram.enabled() else print(head)
+    msg_id = ((sent or {}).get("result") or {}).get("message_id")
+    if msg_id:
+        a["tg_msg"] = msg_id
+    save_apps(d)
     LAST_JOB.write_text(json.dumps({"id": a.get("id"), "uid": a.get("uid"), "company": a.get("company"), "title": a.get("title"),
                                     "verdict": a.get("verdict"), "when": date.today().isoformat(), "ts": int(_t.time() * 1000),
                                     "status": a.get("status"), "applied_date": a.get("applied_date"),
-                                    "note": "Maor just sent this job again (same posting)"}, ensure_ascii=False, indent=1),
-                        encoding="utf-8")
-    st = STATUS_HE.get(a.get("status"), a.get("status"))
-    msg = (f"🔁 זו אותה משרה ששלחתי לך כבר: <b>{e(a['company'])}</b> — {e(a['title'])}\n"
-           f"מצב: <b>{e(st)}</b>" + ("" if a.get("status") in APPLIED_STATES else
-                                     "\nהקו\"ח המותאמים נמצאים בהודעה המקורית (מסומנת למעלה) וב-Drive."))
-    buttons = None
-    if a.get("status") in ("cv_built", "held"):
-        buttons = [[{"text": "✅ הגשתי", "callback_data": f"applied:{a['uid']}"},
-                    {"text": "⏭️ דלג", "callback_data": f"skip:{a['uid']}"}]]
-    telegram.send(msg, buttons, reply_to=a.get("tg_msg")) if telegram.enabled() else print(msg)
+                                    "note": "Maor sent this job again; a fresh CV was sent for re-applying"},
+                                   ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def find_recent_same(job: Job, days: int = 30) -> dict | None:
@@ -1261,6 +1305,10 @@ def _set_status(key: str, action: str, quiet: bool = False):
     d = load_apps()
     for a in d["applications"]:
         if a.get("uid") == key or str(a.get("id")) == key:
+            if action == "applied" and a.get("status") in ("applied", "rejected") and a.get("applied_date") \
+                    and a["applied_date"] != date.today().isoformat():
+                a.setdefault("attempts", []).append({"applied_date": a["applied_date"],
+                                                     "cv_variant": a.get("prev_cv_variant") or a.get("cv_variant")})
             a["status"] = "skipped" if action == "skip" else action
             if action == "skip":
                 a.update({"skipped_by": "maor", "skip_date": date.today().isoformat()})
