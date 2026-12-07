@@ -104,7 +104,7 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
     name = PROFILE["name_he"] if he else PROFILE["name_en"].upper()
     prof = choose_profile(lang, domains, sel.get("profile"))
     ed = CONTENT["education"]
-    courses = _pick(CONTENT["coursework"], domains, sel.get("coursework"), limit=sel.get("course_limit", 5))
+    courses = _pick(CONTENT["coursework"], domains, sel.get("coursework"), limit=sel.get("course_limit", 4))
     skills = _pick(CONTENT["skills"], domains, sel.get("skills"))
 
     def skill_text(sk):
@@ -132,10 +132,15 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
             L.append(f'<li>{_esc(CONTENT["current_label"][lang])}: {_esc(", ".join(x[lang] for x in cur))}.</li>')
     elif not CONTENT["registered"].get("hide"):
         L.append(f'<li>{_esc(CONTENT["registered"][lang])}</li>')
+    # a student CV stays light: only the lab lines that matter for this role (design roles: 1, bench roles: up to 3)
     lab = CONTENT["lab"]
+    fits = lambda it: "*" in it.get("tags", ["*"]) or bool(set(it.get("tags", [])) & set(domains or []))
+    lab_items = [i for i in lab["items"] if fits(i)][:3]
     L.append(f'<li>{_esc(lab["title_" + lang])}<ul class="sub">' +
-             "".join(f"<li>{_esc(i[lang])}</li>" for i in lab["items"]) + "</ul></li>")
-    L.append(f'<li>{_esc(CONTENT["independent_study"][lang])}</li></ul>')
+             "".join(f"<li>{_esc(i[lang])}</li>" for i in lab_items) + "</ul></li>")
+    if fits(CONTENT["independent_study"]) or not domains:
+        L.append(f'<li>{_esc(CONTENT["independent_study"][lang])}</li>')
+    L.append("</ul>")
     L.append(f'<h2>{T("Technical Skills", "מיומנויות טכניות")}</h2><ul>')
     L += [f'<li><b>{_esc(sk["label_" + lang])}:</b> {_esc(skill_text(sk))}</li>' for sk in skills]
     L.append("</ul>")
