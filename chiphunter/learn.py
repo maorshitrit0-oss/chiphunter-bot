@@ -255,3 +255,66 @@ def insights_for_ai() -> dict | None:
         return None
     ins = json.loads(INSIGHTS.read_text(encoding="utf-8")).get("insights") or {}
     return {k: ins.get(k) for k in ("reasons_he", "suggestions_he", "cv_focus_en", "apply_tips_he", "confidence")}
+
+
+# ---------------------------------------------------------------- the CV changes a little every week
+# Same facts, different emphasis. Each application remembers which variant it was sent with; every Saturday the variant
+# that brought answers is kept, otherwise the next one is tried — so over time we learn what works for Maor.
+VARIANTS = {
+    "v1": {"profile_style": "a", "order": "education_first"},
+    "v2": {"profile_style": "b", "order": "education_first"},
+    "v3": {"profile_style": "b", "order": "projects_first"},
+    "v4": {"profile_style": "a", "order": "projects_first"},
+}
+VARIANT_HE = {
+    "v1": "פרופיל ענייני, השכלה לפני פרויקטים",
+    "v2": "פרופיל אישי יותר (מה אני אוהב ובונה), השכלה לפני פרויקטים",
+    "v3": "פרופיל אישי + הפרויקטים (FPGA ו-Study Hub) מוצגים לפני ההשכלה",
+    "v4": "פרופיל ענייני + הפרויקטים לפני ההשכלה",
+}
+STRATEGY = ROOT / "data" / "cv_strategy.json"
+
+
+def variant_stats(apps: list) -> dict:
+    today = date.today()
+    out = {v: {"sent": 0, "positive": 0, "rejected": 0, "silent": 0} for v in VARIANTS}
+    for a in apps:
+        v = a.get("cv_variant")
+        if v not in out or a.get("status") not in ("applied", "interview", "offer", "rejected"):
+            continue
+        s = out[v]
+        s["sent"] += 1
+        if a["status"] in ("interview", "offer"):
+            s["positive"] += 1
+        elif a["status"] == "rejected":
+            s["rejected"] += 1
+        elif a.get("applied_date") and (today - date.fromisoformat(a["applied_date"])).days >= NO_ANSWER_DAYS:
+            s["silent"] += 1
+    return out
+
+
+def plan_cv_strategy() -> str:
+    """Saturday: keep the variant if it brought interviews, otherwise switch. Returns one Hebrew line for the summary."""
+    apps = json.loads((ROOT / "data" / "applications.json").read_text(encoding="utf-8"))["applications"]
+    st = json.loads(STRATEGY.read_text(encoding="utf-8")) if STRATEGY.exists() else {"id": "v1", "since": None, "history": []}
+    cur = st.get("id", "v1")
+    stats = variant_stats(apps)
+    c = stats.get(cur, {})
+    if c.get("positive"):
+        why = f"נשאר עם אותה גרסה — היא הביאה {c['positive']} ראיונות"
+        new = cur
+    else:
+        tried = {h["id"] for h in st.get("history", [])} | {cur}
+        untried = [v for v in VARIANTS if v not in tried]
+        best = max(VARIANTS, key=lambda v: (stats[v]["positive"] / max(stats[v]["sent"], 1), -stats[v]["rejected"]))
+        new = untried[0] if untried else (best if best != cur else next(v for v in VARIANTS if v != cur))
+        why = (f"בגרסה הקודמת ({VARIANT_HE[cur]}) נשלחו {c.get('sent', 0)} הגשות בלי ראיון" if c.get("sent")
+               else "מתחילים לבדוק גרסאות")
+    if new != cur or not STRATEGY.exists():
+        st.setdefault("history", []).append({"id": cur, "until": date.today().isoformat(), **stats.get(cur, {})})
+    st.update({"id": new, "knobs": VARIANTS[new], "since": date.today().isoformat(), "stats": stats})
+    STRATEGY.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    if new == cur:
+        return f"🧪 <b>קו\"ח לשבוע הבא:</b> {why}."
+    return (f"🧪 <b>קו\"ח לשבוע הבא:</b> {why}, אז השבוע מנסים: {VARIANT_HE[new]}. "
+            f"אותן עובדות בדיוק — רק סדר והדגשה אחרים.")

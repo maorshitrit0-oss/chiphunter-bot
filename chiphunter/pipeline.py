@@ -164,6 +164,14 @@ def already_known(company, title):
     return None
 
 
+def _cv_variant() -> str:
+    try:
+        from .cv.build import strategy
+        return strategy()["id"]
+    except Exception:
+        return "v0"
+
+
 def record(job: Job, an: dict, cv_path: str | None, status: str | None = None):
     from .cv.build import choose_profile
     d = load_apps()
@@ -192,6 +200,7 @@ def record(job: Job, an: dict, cv_path: str | None, status: str | None = None):
                      "notes": an.get("why_he", ""), "found_date": date.today().isoformat(),
                      "applied_date": None, "cv_file": cv_path, "reapply_of": prev.get("id"),
                      "domains": an.get("domains", []), "location": job.location, "source": job.source,
+                     "cv_variant": _cv_variant() if cv_path else None,
                      "summary": (an.get("summary_he") or "")[:200], **cv_info})
     save_apps(d)
 
@@ -1092,6 +1101,12 @@ def weekly_summary(force=False):
         insights(force=True, min_cases=1)
     except Exception as ex:
         print(f"[weekly] insights: {ex}", file=sys.stderr)
+    try:      # the CV changes a little every week, based on what brought answers
+        from .learn import plan_cv_strategy
+        strategy_line = plan_cv_strategy()
+    except Exception as ex:
+        strategy_line = ""
+        print(f"[weekly] strategy: {ex}", file=sys.stderr)
     res = weekly([x for x in ev if x["date"] >= week_ago], apps, now.date().isoformat())
     if not res or not res.get("message_he"):
         # no AI -> plain summary
@@ -1103,6 +1118,8 @@ def weekly_summary(force=False):
                (f"\n\nמשרות 'אולי' השבוע: {len(held)}" if held else ""))
     else:
         msg = res["message_he"]
+    if strategy_line:
+        msg += "\n\n" + strategy_line
     try:
         telegram.send(msg) if telegram.enabled() else print(msg)
     except Exception:

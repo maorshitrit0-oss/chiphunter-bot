@@ -79,8 +79,22 @@ def _esc(s):
     return html.escape(s or "")
 
 
+STRATEGY_FILE = ROOT / "data" / "cv_strategy.json"
+DEFAULT_KNOBS = {"profile_style": "a", "order": "education_first", "current_courses": True}
+
+
+def strategy() -> dict:
+    """This week's CV variant (chosen every Saturday from the results so far) — same facts, different emphasis."""
+    try:
+        st = json.loads(STRATEGY_FILE.read_text(encoding="utf-8"))
+        return {**DEFAULT_KNOBS, **(st.get("knobs") or {}), "id": st.get("id", "v0")}
+    except Exception:
+        return {**DEFAULT_KNOBS, "id": "v0"}
+
+
 def render_html(lang: str, domains: list[str], selection: dict | None = None, font_pt: float = 9.6) -> str:
-    sel = selection or {}
+    knobs = strategy()
+    sel = {**{k: v for k, v in knobs.items() if k != "id"}, **(selection or {})}
     he = lang == "he"
     allow_cpp = PROFILE.get("allow_cpp", False)
     T = (lambda en, hb: hb if he else en)
@@ -102,14 +116,19 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
     L.append(f'<div class="name">{_esc(name)}</div>')
     L.append(f'<div class="headline">{_esc(_headline(lang, domains, sel))}</div>')
     L.append(f'<div class="contact">{contact}</div>')
-    L.append(f'<h2>{T("Profile", "פרופיל")}</h2><p>{_esc(prof["text"])}</p>')
+    ptext = prof.get("text_b") if sel.get("profile_style") == "b" and prof.get("text_b") else prof["text"]
+    L.append(f'<h2>{T("Profile", "פרופיל")}</h2><p>{_esc(ptext)}</p>')
+    edu_at = len(L)
     L.append(f'<h2>{T("Education", "השכלה")}</h2>')
     L.append(f'<div class="b">{_esc(ed["degree_" + lang])}</div>'
              f'<div><b>{_esc(ed["school_" + lang])}</b> <span class="muted">{_esc(ed["years_" + lang])}</span></div><ul>')
     # GPA only when the posting asks for it; otherwise the strong grades show in the coursework line
     L.append(f'<li>{_esc(ed["gpa_" + lang] if sel.get("show_gpa") else ed.get("gpa_line_" + lang, ed["gpa_" + lang]))}</li>')
     L.append(f'<li>{T("Relevant Coursework", "קורסים רלוונטיים")}: {_esc(", ".join(x[lang] for x in courses))}.</li>')
-    if not CONTENT["registered"].get("hide"):
+    if sel.get("current_courses") and CONTENT.get("current_courses"):
+        cur = _pick(CONTENT["current_courses"], domains, None, limit=3)
+        L.append(f'<li>{_esc(CONTENT["current_label"][lang])}: {_esc(", ".join(x[lang] for x in cur))}.</li>')
+    elif not CONTENT["registered"].get("hide"):
         L.append(f'<li>{_esc(CONTENT["registered"][lang])}</li>')
     lab = CONTENT["lab"]
     L.append(f'<li>{_esc(lab["title_" + lang])}<ul class="sub">' +
@@ -134,7 +153,11 @@ def render_html(lang: str, domains: list[str], selection: dict | None = None, fo
             continue          # e.g. the web app / job-search tool only for validation & test roles
         proj_items.append(f'<li><b>{_esc(pr["title_" + lang])}</b> {_esc(pr["when_" + lang])}: {_esc(pr[lang])}</li>')
     if proj_items:            # no relevant project for this role -> no Projects section at all
-        L.append(f'<h2>{T("Projects", "פרויקטים")}</h2><ul>' + "".join(proj_items) + "</ul>")
+        block = f'<h2>{T("Projects", "פרויקטים")}</h2><ul>' + "".join(proj_items) + "</ul>"
+        if sel.get("order") == "projects_first":     # this week's variant: what he builds before the coursework
+            L.insert(edu_at, block)
+        else:
+            L.append(block)
     L.append(f'<h2>{T("Military Service &amp; Volunteering", "שירות צבאי והתנדבות")}</h2><ul>')
     L += [f'<li><b>{_esc(m["b_" + lang])}</b> {_esc(m[lang])}</li>' for m in CONTENT["military"]]
     L.append("</ul>")
