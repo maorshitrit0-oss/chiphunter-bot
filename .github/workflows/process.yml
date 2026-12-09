@@ -75,6 +75,8 @@ jobs:
       - name: Run (output goes to the private repo, not to this public log)
         run: |
           set +e
+          # the Worker encrypts payloads (this repo is public and GitHub prints run inputs in the log)
+          PAYLOAD="$(python -m chiphunter.seal "$PAYLOAD")"
           case "$MODE" in
             jobs)  printf '%s' "$PAYLOAD" > /tmp/jobs.json && python -m chiphunter.pipeline jobs /tmp/jobs.json ;;
             text)  printf '%s' "$PAYLOAD" > /tmp/job.txt  && python -m chiphunter.pipeline text /tmp/job.txt ;;

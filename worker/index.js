@@ -303,7 +303,22 @@ async function fastChat(env, chat, text, replyTo) {
   return true;
 }
 
+// The code repo is public and GitHub shows a run's inputs in its log -> everything Maor sends is encrypted first.
+// Key = SHA-256(TELEGRAM_BOT_TOKEN + ":payload"), a secret both sides already have (decrypted in chiphunter/seal.py).
+async function seal(env, text) {
+  const key = await crypto.subtle.importKey("raw",
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.TELEGRAM_BOT_TOKEN + ":payload")), "AES-GCM", false, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(text)));
+  const all = new Uint8Array(iv.length + ct.length);
+  all.set(iv); all.set(ct, iv.length);
+  let bin = "";
+  for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
+  return "enc:" + btoa(bin);
+}
+
 async function dispatch(env, mode, payload) {
+  if (!env.DRY && payload !== "-") payload = await seal(env, String(payload).slice(0, 44000));
   if (env.DRY) { console.log("DISPATCH", mode, String(payload).slice(0, 400)); return; }
   const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/process.yml/dispatches`, {
     method: "POST",
