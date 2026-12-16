@@ -913,7 +913,7 @@ def rebuild_cvs():
                     drive.upload(res["cv"], ["0_כללי", "קורות חיים כלליים - " + ("עברית" if lg == "he" else "אנגלית")], drive.CV_NAME)
         except Exception as ex:
             print(f"[rebuild] general {lg}: {ex}", file=sys.stderr)
-    msg = (f"✅ <b>עדכנתי את כל קורות החיים</b> (בלי שמות קורסים וציונים בפרופיל, בלי ממוצע שנה א')\n"
+    msg = (f"✅ <b>עדכנתי את כל קורות החיים לגרסה הנוכחית</b>\n"
            f"📂 להגשה עכשיו: {done['todo']} · הוגשו: {done['applied']} · ארכיון: {done['archive']} · + 2 כלליים\n"
            f"הכל הוחלף ב-Drive באותם מקומות.")
     telegram.send(msg) if telegram.enabled() else print(msg)
