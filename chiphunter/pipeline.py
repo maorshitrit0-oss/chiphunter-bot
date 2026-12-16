@@ -227,12 +227,44 @@ def source_label(job_or_rec) -> str:
     return label
 
 
+def contacts_for(company: str) -> list[dict]:
+    """People Maor already applied through at this company (from the tracker) — newest first, one line per person."""
+    if not company:
+        return []
+    seen, out = set(), []
+    apps = sorted((a for a in load_apps()["applications"] if a.get("referrer") and same_company(a.get("company"), company)),
+                  key=lambda a: a.get("applied_date") or "", reverse=True)
+    for a in apps:
+        key = a["referrer"].strip()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": key, "channel": {"friend": "מכר", "linkedin_person": "לינקדאין", "linkedin": "לינקדאין"}.get(a.get("channel"), ""),
+                    "company": a.get("company"), "title": a.get("title"), "date": a.get("applied_date")})
+    return out[:3]
+
+
+def contacts_line(company: str) -> str:
+    cs = contacts_for(company)
+    if not cs:
+        return ""
+    parts = []
+    for c in cs:
+        when = date.fromisoformat(c["date"]).strftime("%d/%m") if c.get("date") else ""
+        parts.append(f"<b>{e(c['name'])}</b>" + (f" ({e(c['channel'])})" if c.get("channel") else "")
+                     + (f" · הגשת דרכם ל-{e(c['title'])}" + (f" ב-{when}" if when else "") if c.get("title") else ""))
+    return "🤝 <b>אפשר להגיש דרך:</b> " + "; ".join(parts)
+
+
 def human_message(job: Job, an: dict, loc_he: str, cv_display: str | None, known: dict | None) -> str:
     """Readable, in paragraphs: verdict + chance, why, what the job is, where, CV."""
     icon = {"go": "🟢", "maybe": "🟡", "skip": "🔴"}[an["verdict"]]
     company = job.company or an.get("company") or ""
     title = an.get("title") or job.title
     paras = [f"{icon} <b>{e(company)}</b>\n{e(title)}\n🔎 <b>נמצאה ב:</b> {e(source_label(job))}"]
+    who = contacts_line(company)
+    if who:                 # someone he already applied through at this company — so he doesn't have to search again
+        paras.append(who)
     why = an.get("why_he") or ""
     paras.append(f"<b>{e(an['verdict_he'])}</b> · סיכוי: <b>{e(an['chance_he'])}</b>"
                  + (f"\n<b>למה:</b> {e(why)}" if why else ""))
@@ -926,6 +958,9 @@ def same_job_reply(app_id, url: str = "", an: dict | None = None):
                 drive.upload(named, drive.library_path(a["company"], a["title"], bucket=bucket), name)
             a.update({"prev_cv_variant": a.get("cv_variant"), "cv_variant": _cv_variant(),
                       "cv_file": drive.display_path(a["company"], a["title"], bucket=bucket)})
+            who = contacts_line(a.get("company"))
+            if who:
+                head += "\n" + who
             cap = head + ("\n📄 הנה קו\"ח <b>מעודכנים</b> (הגרסה הנוכחית) להגשה חוזרת — הישנים הוחלפו ב-Drive." if applied
                           else "\n📄 הנה קו\"ח מעודכנים (הגרסה הנוכחית); הוחלפו גם ב-Drive.")
             buttons = [[{"text": "✅ הגשתי שוב" if applied else "✅ הגשתי", "callback_data": f"applied:{a['uid']}"},
