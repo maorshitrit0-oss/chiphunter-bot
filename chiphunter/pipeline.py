@@ -681,8 +681,11 @@ def start_interview(text: str):
             drive.upload(pdf, drive.library_path(a["company"], a["title"], bucket="applied"))
         reported = sum(1 for q in prep.get("questions", []) if q.get("reported"))
         top = "\n".join(f"• {e(q['q'])}" for q in prep.get("questions", [])[:5])
-        cap = (f"🧠 <b>הכנה לראיון — {e(a['company'])}</b>\n{len(prep.get('questions', []))} שאלות "
-               f"({reported} מדיווחים אמיתיים), כל אחת עם 🟡🔵🟢🔴.\n\nהשאלות הכי צפויות:\n{top}")
+        steps = "\n".join(f"{i}. {e(x)}" for i, x in enumerate(prep.get("action_plan_he", [])[:6], 1))
+        cap = (f"🧠 <b>הכנה לראיון — {e(a['company'])}</b>\n"
+               + (f"\n<b>מה עושים עכשיו:</b>\n{steps}\n" if steps else "")
+               + f"\n<b>השאלות הכי צפויות</b> (מתוך {len(prep.get('questions', []))}, {reported} מדיווחים אמיתיים):\n{top}"
+               + "\n\nהחוברת המלאה עם תשובות 🟡🔵🟢🔴 בקובץ למטה ובתיקייה ב-Drive.")
         if telegram.enabled():
             telegram.send(cap)
             telegram.send_document(pdf, caption=f"הכנה לראיון — {e(a['company'])}")

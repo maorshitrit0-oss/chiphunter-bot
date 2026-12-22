@@ -33,6 +33,8 @@ h1 {{ color: #1f2f6b; margin: 0; }} h2 {{ color: #1f2f6b; border-bottom: 1px sol
 .box {{ border-right: 4px solid; padding: 5pt 8pt; margin: 3pt 0; border-radius: 3pt; }}
 </style></head><body>
 <h1>הכנה לראיון — {_e(prep.get('company'))}</h1><div class="meta">{_e(prep.get('role'))}</div>
+<h2>מה עושים עכשיו — צעד אחרי צעד</h2><ol>{''.join(f'<li>{_e(x)}</li>' for x in prep.get('action_plan_he', []))}</ol>
+<h2>לוגיסטיקה</h2><p>{_e(prep.get('logistics_he'))}</p>
 <h2>איך נראה התהליך</h2><p>{_e(prep.get('process_he'))}</p>
 <h2>על מה להתמקד</h2><ul>{''.join(f'<li>{_e(x)}</li>' for x in prep.get('focus_he', []))}</ul>
 <h2>תוכנית לימוד</h2><ul>{plan}</ul>
