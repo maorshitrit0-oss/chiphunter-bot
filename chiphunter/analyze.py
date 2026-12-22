@@ -112,6 +112,10 @@ def interview_prep(application: dict, job: Job | None, timeout=900) -> dict | No
     files = {"application.json": _j(application), "job.json": _j(job.to_dict() if job else {}),
              **_base_files("profile/profile.json", "profile/cv_content.json")}
     out = llm.run(PREP_PROMPT, files, "prep.json", search=True, timeout=timeout)
+    if not out:      # web-search quota of the free tier is small — build the pack without live search instead
+        out = llm.run(PREP_PROMPT + "\n\n(Live web search is unavailable right now: use what you know about the company, "
+                      "the role and typical student interviews there; say so honestly in the pack.)",
+                      files, "prep.json", search=False, timeout=timeout)
     if not out:
         _alert_if_down()
     return out
