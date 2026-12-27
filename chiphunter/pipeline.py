@@ -1470,7 +1470,7 @@ def unanswered() -> list[dict]:
             continue
         if a.get("status") == "skipped" and a.get("skipped_by") == "maor" and a.get("uid") \
                 and a.get("skip_reason") in (None, "later") and a.get("skip_date") and not a.get("came_back") \
-                and (date.today() - date.fromisoformat(a["skip_date"])).days >= SKIP_COMEBACK_DAYS \
+                and SKIP_COMEBACK_DAYS <= (date.today() - date.fromisoformat(a["skip_date"])).days <= 14 \
                 and (date.today() - date.fromisoformat(a.get("found_date") or a["skip_date"])).days <= 30:
             dup_done = any(b is not a and b.get("status") in APPLIED_STATES and same_company(b.get("company"), a.get("company"))
                            and _title_overlap(b.get("title"), a.get("title"), a.get("company")) for b in apps_all)
