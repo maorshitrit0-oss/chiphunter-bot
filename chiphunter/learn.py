@@ -102,6 +102,8 @@ def compute_taste(apps: list | None = None) -> dict:
             sig = "applied"
             weight = 2 if a.get("source") in ("manual", "screenshot") else 1   # a job he found himself = strong signal
         elif st == "skipped" and a.get("skipped_by") == "maor":
+            if a.get("skip_reason") == "later":
+                continue          # "not now" = he was busy, not a sign he dislikes this kind of job
             sig = "skipped"
         elif st in ("cv_built", "held") and a.get("found_date") and a.get("verdict") in ("go", "maybe") and \
                 (today - date.fromisoformat(a["found_date"])).days >= IGNORED_AFTER_DAYS:

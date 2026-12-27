@@ -1443,7 +1443,20 @@ NUDGE_EVERY_HOURS = 72         # at most ~twice a week (Maor: "don't nag me ever
 NUDGE_FIRST_AFTER_HOURS = 24   # give him a day before the first reminder
 NUDGE_PER_JOB = 2              # each job is reminded at most twice; after that only the weekly summary mentions it
 NUDGE_HOURS = (10, 20)         # Israel time
+SKIP_COMEBACK_DAYS = 4         # a job skipped "for now" (no reason / "לא עכשיו") comes back once, a few days later
 NUDGE_MAX = 15
+
+
+def _title_overlap(x: str, y: str, company: str = "") -> bool:
+    """Loose match for 'already applied to this one?': similar titles, or one title's key words inside the other
+    (company-name words like 'Xsight Labs' in a title don't count)."""
+    if similar_title(x, y):
+        return True
+    co = set(_norm(company).split())
+    tx = {w for w in _norm(x).split() if w not in _TITLE_NOISE and w not in co}
+    ty = {w for w in _norm(y).split() if w not in _TITLE_NOISE and w not in co}
+    small, big = (tx, ty) if len(tx) <= len(ty) else (ty, tx)
+    return bool(small) and (small == big or (len(small) >= 2 and small <= big))
 
 
 def unanswered() -> list[dict]:
@@ -1451,8 +1464,18 @@ def unanswered() -> list[dict]:
     now = datetime.now()
     counts = (json.loads(NUDGE.read_text()) if NUDGE.exists() else {}).get("jobs", {})
     out = []
-    for a in load_apps()["applications"]:
+    apps_all = load_apps()["applications"]
+    for a in apps_all:
         if counts.get(a.get("uid") or "", 0) >= NUDGE_PER_JOB:
+            continue
+        if a.get("status") == "skipped" and a.get("skipped_by") == "maor" and a.get("uid") \
+                and a.get("skip_reason") in (None, "later") and a.get("skip_date") and not a.get("came_back") \
+                and (date.today() - date.fromisoformat(a["skip_date"])).days >= SKIP_COMEBACK_DAYS \
+                and (date.today() - date.fromisoformat(a.get("found_date") or a["skip_date"])).days <= 30:
+            dup_done = any(b is not a and b.get("status") in APPLIED_STATES and same_company(b.get("company"), a.get("company"))
+                           and _title_overlap(b.get("title"), a.get("title"), a.get("company")) for b in apps_all)
+            if a.get("verdict") in ("go", "maybe") and not dup_done:
+                out.append({**a, "_comeback": True})      # he was busy, not uninterested: show it once more
             continue
         if a.get("status") not in ("cv_built", "held") or not a.get("uid"):
             continue
@@ -1485,11 +1508,11 @@ def nudge(force=False):
         except Exception:
             pass
     shown = jobs[:NUDGE_MAX]
-    lines = [f"⏰ <b>עוד לא ענית על {len(jobs)} משרות</b> — אולי פספסת. לחץ על מה שמתאים:"]
+    lines = [f"⏰ <b>{len(jobs)} משרות שעוד מחכות לך</b> — אולי פספסת, או שעכשיו יש זמן. לחץ על מה שמתאים:"]
     rows = []
     for i, a in enumerate(shown, 1):
         icon = {"go": "🟢", "maybe": "🟡"}.get(a.get("verdict"), "⚪")
-        lines.append(f"{i}. {icon} {e(a['company'])} — {e(a['title'])}")
+        lines.append(f"{i}. {icon} {e(a['company'])} — {e(a['title'])}" + (" ↩️ (דילגת לפני כמה ימים — אולי עכשיו יש זמן)" if a.get("_comeback") else ""))
         if a.get("url"):
             rows.append([{"text": f"🔗 {i}. {a['company']} — {a['title']}"[:60], "url": a["url"]}])
         rows.append([{"text": f"✅ {i}. הגשתי", "callback_data": f"applied:{a['uid']}:L"},
@@ -1501,6 +1524,13 @@ def nudge(force=False):
     counts = st.get("jobs", {})
     for a in shown:
         counts[a["uid"]] = counts.get(a["uid"], 0) + 1
+    back = {a["uid"] for a in shown if a.get("_comeback")}
+    if back:                      # a skipped job comes back only once
+        d = load_apps()
+        for x in d["applications"]:
+            if x.get("uid") in back:
+                x["came_back"] = date.today().isoformat()
+        save_apps(d)
     st = {"last": datetime.now().isoformat(timespec="minutes"),
           "msg_id": ((r or {}).get("result") or {}).get("message_id"), "count": len(jobs), "jobs": counts}
     NUDGE.write_text(json.dumps(st, indent=1))
