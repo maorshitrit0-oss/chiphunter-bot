@@ -35,6 +35,10 @@ CITIES: dict[str, tuple[str, int | None, list[str]]] = {
     "Caesarea":      ("train", 75,  ["caesarea", "קיסריה"]),
     "Hadera":        ("train", 65,  ["hadera", "חדרה"]),
     "Haifa":         ("train", 60,  ["haifa", "חיפה", "matam", "מת\"ם"]),   # direct train from Rosh HaAyin, ~59 min, hourly
+    "Haifa Bay":     ("train", 65,  ["haifa bay", "mifrats", "lev hamifratz", "מפרץ חיפה", "לב המפרץ", "nesher", "נשר"]),
+    "Krayot":        ("train", 70,  ["kiryat bialik", "kiryat motzkin", "kiryat haim", "kiryat ata", "krayot",
+                                     "קריית ביאליק", "קרית ביאליק", "קריית מוצקין", "קריית חיים", "קריית אתא", "הקריות"]),
+    "Tirat Carmel":  ("train", 75,  ["tirat carmel", "tirat hacarmel", "טירת כרמל"]),
     "Yokneam":       ("train", 105, ["yokneam", "yoqneam", "יקנעם"]),
     "Karmiel":       ("train", 130, ["karmiel", "כרמיאל"]),
     "Akko":          ("train", 110, ["akko", "acre", "עכו"]),
